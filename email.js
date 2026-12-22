@@ -1,33 +1,35 @@
 import nodemailer from "nodemailer";
 
-export const sendEmail = async (jobs, jobHrFeedbackResults) => {
-  const jobHrFeedbackResultsMapped = jobHrFeedbackResults.map(
-    (jobHrFeedbackResult) => {
-      return {
-        id: jobHrFeedbackResult.id,
-        feedback: jobHrFeedbackResult.jobHrFeedback,
-      };
-    }
-  );
+// Job ads are written by strangers, so their text must not be able to add markup to our email.
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
-  // Create a nodemailer transporter
-  const transporter = nodemailer.createTransport({
-    host: "smtp.office365.com",
+export function createTransporter(env = process.env) {
+  const missing = ["EMAIL_USER", "EMAIL_PASS"].filter((name) => !env[name]);
+  if (missing.length > 0) {
+    throw new Error(`Add these to your .env file: ${missing.join(", ")}`);
+  }
+
+  return nodemailer.createTransport({
+    host: env.EMAIL_HOST || "smtp.office365.com",
     port: 587,
     secure: false,
-    auth: {
-      user: "someone@someone.com", // Replace with your Outlook email address
-      pass: "abc123", // Replace with your Outlook password
-    },
+    auth: { user: env.EMAIL_USER, pass: env.EMAIL_PASS },
   });
+}
 
-  try {
-    // Compose the email message
-    const message = {
-      from: "someone@someone.com", // Sender email address
-      to: "someone@someone.com", // Recipient email address
-      subject: "New Job Opportunities",
-      html: `<html>
+export function buildEmailHtml(jobs, jobHrFeedbackResults) {
+  const feedbackById = new Map(
+    jobHrFeedbackResults.map((result) => [result.id, result.jobHrFeedback])
+  );
+
+  return `<html>
   <head>
     <style>
       .job-card {
@@ -60,39 +62,40 @@ export const sendEmail = async (jobs, jobHrFeedbackResults) => {
       .map(
         (job) => `
           <div class="job-card">
-            <h2 class="job-title">${job.title}</h2>
-            <p><strong>Company:</strong> ${job.company}</p>
-            <p><strong>Location:</strong> ${job.location}</p>
+            <h2 class="job-title">${escapeHtml(job.title)}</h2>
+            <p><strong>Company:</strong> ${escapeHtml(job.company)}</p>
+            <p><strong>Location:</strong> ${escapeHtml(job.location)}</p>
             <p class="job-details"><strong>Job Description:</strong></p>
-            <p>${job.details}</p>
-            <p class="job-details"><strong>You HR Helper Feedback:</strong></p>
-            <p>"${
-              (
-                jobHrFeedbackResultsMapped.find(
-                  (f) => f.id.toString() === job.id.toString()
-                ) || {}
-              ).feedback || ""
-            }"</p>
-            <p><strong>Link:</strong> <a class="job-link" href="${job.url}">${
-          job.url
-        }</a></p>
-            <p class="job-keywords"><strong>Keywords:</strong> ${job.keywords.join(
-              ", "
+            <p>${escapeHtml(job.details)}</p>
+            <p class="job-details"><strong>Your HR Helper Feedback:</strong></p>
+            <p>"${escapeHtml(feedbackById.get(job.id.toString()))}"</p>
+            <p><strong>Link:</strong> <a class="job-link" href="${escapeHtml(
+              job.url
+            )}">${escapeHtml(job.url)}</a></p>
+            <p class="job-keywords"><strong>Keywords:</strong> ${escapeHtml(
+              job.keywords.join(", ")
             )}</p>
           </div>
         `
       )
       .join("")}
   </body>
-</html>`,
-    };
+</html>`;
+}
 
-    // Send the email
-    const info = await transporter.sendMail(message);
-    console.log("Email sent:", info.messageId);
-  } catch (error) {
-    console.log("Error sending email:", error);
-  }
+// Errors are left to reach the caller, which must not mark jobs as emailed if the send failed.
+export const sendEmail = async (
+  jobs,
+  jobHrFeedbackResults,
+  transporter = createTransporter()
+) => {
+  const info = await transporter.sendMail({
+    from: process.env.EMAIL_USER,
+    to: process.env.EMAIL_TO || process.env.EMAIL_USER,
+    subject: "New Job Opportunities",
+    html: buildEmailHtml(jobs, jobHrFeedbackResults),
+  });
+  console.log("Email sent:", info.messageId);
 };
 
 export default sendEmail;

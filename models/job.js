@@ -14,6 +14,8 @@ let jobSchema = new mongoose.Schema({
     type: [String],
     default: [],
   },
+  // Set once the job has gone out in an email, so the next run doesn't send it again.
+  emailedAt: Date,
 });
 
 export const Job = mongoose.model("Job", jobSchema);
