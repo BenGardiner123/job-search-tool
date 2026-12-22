@@ -1,76 +1,36 @@
-import mongoose from "mongoose";
-import dotenv from "dotenv";
 import { Job } from "./models/job.js";
-dotenv.config();
+import { TARGET_KEYWORDS } from "./utils/constants.js";
 
-const mongoUrl = process.env.MONGO_URI;
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const MAX_AD_AGE_IN_DAYS = 30; // Seek takes ads down after 30 days
 
-const keywords = [
-  "Junior",
-  "Graduate/Junior",
-  "Graduate",
-  "React",
-  "Javascript",
-  "angular",
-  "Vue",
-  ".net",
-  "sql",
-  "node",
-  "typescript",
-  "remote",
-  "work from home",
-];
+export function buildJobQuery() {
+  return {
+    title: {
+      $regex: "(Junior|Graduate|React|Javascript|Vue|\\.NET)",
+      $options: "i", // case insensitive
+    },
+    keywords: { $in: TARGET_KEYWORDS },
+    emailedAt: null, // also matches older records that don't have this field
+  };
+}
+
+export function isStillListed(job, now = new Date()) {
+  // Seek shows "5d ago", but also "3h ago" and "20m ago", which both mean today.
+  const daysWhenScraped = Number(job.listingDate?.match(/(\d+)\s*d/)?.[1] ?? 0);
+  const daysSinceScraped = Math.floor((now - job.dateCrawled) / DAY_IN_MS);
+  return daysWhenScraped + daysSinceScraped <= MAX_AD_AGE_IN_DAYS;
+}
+
+export function isJuniorTitle(title) {
+  return !/senior|lead|manager/i.test(title);
+}
 
 export const evaluate = async () => {
-  const jobOutput = [];
-  try {
-    await mongoose.connect(mongoUrl, {
-      useNewUrlParser: true,
-    });
-
-    const jobs = await Job.find({
-      title: {
-        $regex: "(Junior|Graduate/Junior|Graduate|React|Javascript|Vue|.NET)",
-        $options: "i", // case insensitive
-      },
-      keywords: {
-        $in: keywords,
-      },
-    });
-
-    // now for each job we need to work out if it is still valid
-    for (const job of jobs) {
-      const dateCrawled = job.dateCrawled;
-      const listingDate = job.listingDate.replace("d ago", "");
-
-      const currentDate = new Date();
-      const daysElapsed = Math.floor(
-        (currentDate - dateCrawled) / (24 * 60 * 60 * 1000)
-      );
-
-      const updatedListingDate = parseInt(listingDate) + daysElapsed;
-
-      if (updatedListingDate > 30) {
-        // Skip the job as it's been more than 30 days since the dateCrawled, and the ad won't exist anymore on Seek
-        continue;
-      }
-
-      // Tighten up the rules for job titles
-      const jobTitle = job.title.toLowerCase();
-      if (
-        !jobTitle.includes("senior") &&
-        !jobTitle.includes("lead") &&
-        !jobTitle.includes("manager")
-      ) {
-        // Process the job
-        jobOutput.push(job);
-      }
-    }
-
-    console.log("Jobs from database", jobs);
-    return jobOutput;
-  } catch (error) {
-    console.log("Could not connect to MongoDB:", error);
-    process.exit(1);
-  }
+  const jobs = await Job.find(buildJobQuery());
+  const matches = jobs.filter(
+    (job) => isStillListed(job) && isJuniorTitle(job.title)
+  );
+  console.log(`${matches.length} of ${jobs.length} saved jobs are worth reviewing`);
+  return matches;
 };
